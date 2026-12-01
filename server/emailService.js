@@ -52,20 +52,27 @@ export const getMailTransporter = async () => {
     if (isGmail) {
       cachedTransporter = nodemailer.createTransport({
         service: 'gmail',
+        connectionTimeout: 10000,
         auth: { user, pass }
       });
       isRealTransporter = true;
       return { transporter: cachedTransporter, isReal: true };
     }
 
+    const port = Number(process.env.SMTP_PORT || 465);
     cachedTransporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465,
-      secure: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465',
+      port,
+      secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465,
+      connectionTimeout: 10000,
       auth: { user, pass }
     });
     isRealTransporter = true;
     return { transporter: cachedTransporter, isReal: true };
+  }
+
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    return { transporter: null, isReal: false };
   }
 
   // 2. Fallback to Ethereal ephemeral test account for dev/testing when no real credentials provided
@@ -188,15 +195,8 @@ export const sendRequestConfirmationEmail = async ({ requester_email, requester_
       previewUrl,
       subject
     };
-  } else {
-    return {
-      success: true,
-      sentReal: false,
-      recipient: requester_email,
-      previewUrl: null,
-      subject
-    };
   }
+  throw new Error('Email transport is unavailable. Configure SMTP_USER and SMTP_PASS for inbox delivery.');
 };
 
 export const sendRequestMatchEmail = async ({ requester_email, requester_name, item_name, listing, originUrl }) => {
@@ -282,14 +282,6 @@ export const sendRequestMatchEmail = async ({ requester_email, requester_name, i
       previewUrl,
       subject
     };
-  } else {
-    console.log(`📧 [SIMULATED EMAIL LOG] To: ${requester_email}\nSubject: ${subject}\n${textContent}`);
-    return {
-      success: true,
-      sentReal: false,
-      recipient: requester_email,
-      previewUrl: null,
-      subject
-    };
   }
+  throw new Error('Email transport is unavailable. Configure SMTP_USER and SMTP_PASS for inbox delivery.');
 };
