@@ -1,0 +1,366 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "notoLX — Campus Marketplace API",
+    "description": "Exclusive Second-Hand Campus Marketplace REST API for Thapar Institute of Engineering & Technology (TIET) students.",
+    "version": "1.0.0",
+    "contact": {
+      "name": "Nishchay Goyal",
+      "email": "goyalnishchay14@gmail.com",
+      "url": "https://github.com/shresthvishwa/notOLX"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "Local Development Server"
+    },
+    {
+      "url": "/",
+      "description": "Current Host / Production Deployment"
+    }
+  ],
+  "tags": [
+    { "name": "System", "description": "Server health and status" },
+    { "name": "Auth", "description": "Student authentication and domain checks" },
+    { "name": "Listings", "description": "Marketplace items buy/sell management" },
+    { "name": "Chat", "description": "Campus messaging & price counter-offers" },
+    { "name": "Reviews", "description": "Student peer reviews and trust ratings" },
+    { "name": "Item Requests", "description": "Student Wanted / In Search Of (ISO) requests" },
+    { "name": "Notifications", "description": "Automated email alerts via SMTP" }
+  ],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "tags": ["System"],
+        "summary": "Check backend health status",
+        "responses": {
+          "200": {
+            "description": "Server is operational",
+            "content": {
+              "application/json": {
+                "example": {
+                  "status": "ok",
+                  "server": "notoLX Thapar Campus Backend",
+                  "university": "Thapar Institute of Engineering & Technology (@thapar.edu)",
+                  "port": 5000,
+                  "timestamp": "2026-11-28T16:20:00.000Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Login or provision student account with @thapar.edu domain",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                  "email": { "type": "string", "example": "nishchay.goyal@thapar.edu" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Student profile authenticated successfully" },
+          "400": { "description": "Access Denied: Non-@thapar.edu email address" }
+        }
+      }
+    },
+    "/api/listings": {
+      "get": {
+        "tags": ["Listings"],
+        "summary": "Get all campus listings with optional search & filter parameters",
+        "parameters": [
+          { "name": "category", "in": "query", "schema": { "type": "string" }, "description": "Category filter (e.g. calculators, cycles, textbooks)" },
+          { "name": "condition", "in": "query", "schema": { "type": "string" }, "description": "Item condition (e.g. Like New, Good)" },
+          { "name": "maxPrice", "in": "query", "schema": { "type": "number" }, "description": "Maximum price cap" },
+          { "name": "search", "in": "query", "schema": { "type": "string" }, "description": "Text or smart synonym search query" }
+        ],
+        "responses": {
+          "200": { "description": "Array of marketplace listings" }
+        }
+      },
+      "post": {
+        "tags": ["Listings"],
+        "summary": "Create a new campus listing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["seller_id", "title", "price"],
+                "properties": {
+                  "seller_id": { "type": "string", "example": "usr_1" },
+                  "title": { "type": "string", "example": "Casio FX-991EX Classwiz Calculator" },
+                  "description": { "type": "string", "example": "Non-programmable calculator for engineering maths" },
+                  "price": { "type": "number", "example": 650 },
+                  "original_price": { "type": "number", "example": 1400 },
+                  "category": { "type": "string", "example": "calculators" },
+                  "condition": { "type": "string", "example": "Like New" },
+                  "campus_location": { "type": "string", "example": "Hostel M / COS Canteen" },
+                  "images": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Listing created successfully" },
+          "400": { "description": "Title and price are required" },
+          "401": { "description": "Missing seller_id (unauthenticated request)" }
+        }
+      }
+    },
+    "/api/listings/{id}": {
+      "put": {
+        "tags": ["Listings"],
+        "summary": "Update listing or mark status (available, reserved, sold)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": { "type": "string", "enum": ["available", "reserved", "sold"] },
+                  "price": { "type": "number" },
+                  "title": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Listing updated" },
+          "404": { "description": "Listing not found" }
+        }
+      },
+      "delete": {
+        "tags": ["Listings"],
+        "summary": "Delete a listing from the marketplace",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Listing deleted successfully" }
+        }
+      }
+    },
+    "/api/conversations": {
+      "get": {
+        "tags": ["Chat"],
+        "summary": "Get all campus conversations",
+        "responses": { "200": { "description": "List of all active conversations" } }
+      },
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Start or find an existing conversation thread between buyer & seller",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["product_id", "buyer_id", "seller_id"],
+                "properties": {
+                  "product_id": { "type": "string" },
+                  "buyer_id": { "type": "string" },
+                  "seller_id": { "type": "string" },
+                  "initial_message": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Conversation initialized" } }
+      }
+    },
+    "/api/conversations/{userId}": {
+      "get": {
+        "tags": ["Chat"],
+        "summary": "Get conversations for a specific user",
+        "parameters": [
+          { "name": "userId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "List of user conversations" } }
+      }
+    },
+    "/api/messages": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Send a chat message or price counter-offer with deduplication",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["conversation_id", "sender_id", "content"],
+                "properties": {
+                  "conversation_id": { "type": "string" },
+                  "sender_id": { "type": "string" },
+                  "receiver_id": { "type": "string" },
+                  "content": { "type": "string" },
+                  "offer_price": { "type": "number" },
+                  "meetup_spot": { "type": "string" },
+                  "client_msg_id": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Message dispatched" },
+          "400": { "description": "Missing required fields" },
+          "404": { "description": "Conversation not found" }
+        }
+      }
+    },
+    "/api/reviews": {
+      "post": {
+        "tags": ["Reviews"],
+        "summary": "Submit peer review and star rating",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["product_id", "reviewer_id", "reviewee_id", "rating"],
+                "properties": {
+                  "product_id": { "type": "string" },
+                  "reviewer_id": { "type": "string" },
+                  "reviewee_id": { "type": "string" },
+                  "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+                  "comment": { "type": "string" },
+                  "tags": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Review saved" } }
+      }
+    },
+    "/api/item-requests": {
+      "get": {
+        "tags": ["Item Requests"],
+        "summary": "Get all active student item requests (Wanted board)",
+        "responses": { "200": { "description": "List of active requests" } }
+      },
+      "post": {
+        "tags": ["Item Requests"],
+        "summary": "Post a new item request",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["requester_id", "requester_email", "item_name"],
+                "properties": {
+                  "requester_id": { "type": "string" },
+                  "requester_name": { "type": "string" },
+                  "requester_email": { "type": "string" },
+                  "item_name": { "type": "string" },
+                  "category": { "type": "string" },
+                  "max_budget": { "type": "number" },
+                  "description": { "type": "string" },
+                  "campus_location": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Item request registered" } }
+      }
+    },
+    "/api/item-requests/{id}": {
+      "put": {
+        "tags": ["Item Requests"],
+        "summary": "Update an item request",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Request updated" } }
+      },
+      "delete": {
+        "tags": ["Item Requests"],
+        "summary": "Delete or fulfill an item request",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Request deleted" } }
+      }
+    },
+    "/api/notify-request-created": {
+      "post": {
+        "tags": ["Notifications"],
+        "summary": "Send confirmation email to requester",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["requester_email", "item_name"],
+                "properties": {
+                  "requester_email": { "type": "string" },
+                  "requester_name": { "type": "string" },
+                  "item_name": { "type": "string" },
+                  "max_budget": { "type": "number" },
+                  "campus_location": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Email dispatched" } }
+      }
+    },
+    "/api/notify-request-match": {
+      "post": {
+        "tags": ["Notifications"],
+        "summary": "Send email alert when matching item is listed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["requester_email", "listing"],
+                "properties": {
+                  "requester_email": { "type": "string" },
+                  "requester_name": { "type": "string" },
+                  "item_name": { "type": "string" },
+                  "listing": { "type": "object" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Match notification email dispatched" } }
+      }
+    },
+    "/api/test-email": {
+      "get": {
+        "tags": ["Notifications"],
+        "summary": "Verify SMTP email connection status",
+        "responses": { "200": { "description": "SMTP transporter ready" } }
+      }
+    }
+  }
+}

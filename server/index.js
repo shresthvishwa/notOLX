@@ -53,6 +53,17 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// OpenAPI 3.0 Specification Endpoint
+app.get('/api/openapi.json', (req, res) => {
+  const openApiPath = path.join(__dirname, '../public/openapi.json');
+  if (fs.existsSync(openApiPath)) {
+    res.setHeader('Content-Type', 'application/json');
+    res.sendFile(openApiPath);
+  } else {
+    res.status(404).json({ error: 'OpenAPI specification not found' });
+  }
+});
+
 // Authentication Endpoint (@thapar.edu validation)
 app.post('/api/auth/login', (req, res) => {
   const { email } = req.body;

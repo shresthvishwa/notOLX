@@ -8,7 +8,9 @@
 
 ## 🔗 Live Service / Repository Links
 - **GitHub Repository:** [https://github.com/shresthvishwa/notOLX](https://github.com/shresthvishwa/notOLX)
-- **API Documentation File:** [https://github.com/shresthvishwa/notOLX/blob/main/API_REFERENCE.md](https://github.com/shresthvishwa/notOLX/blob/main/API_REFERENCE.md)
+- **API Documentation (Markdown):** [https://github.com/shresthvishwa/notOLX/blob/main/API_REFERENCE.md](https://github.com/shresthvishwa/notOLX/blob/main/API_REFERENCE.md)
+- **OpenAPI 3.0 Specification (JSON):** [https://github.com/shresthvishwa/notOLX/blob/main/public/openapi.json](https://github.com/shresthvishwa/notOLX/blob/main/public/openapi.json)
+- **Live Deployed OpenAPI Endpoint:** `https://<your-deployed-domain>/openapi.json`
 - **Base Endpoint:** `http://localhost:5000` (Local Node/Express Server) / Vercel/AWS Production Deployment
 
 ---
