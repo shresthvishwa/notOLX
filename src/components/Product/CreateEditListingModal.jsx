@@ -5,6 +5,41 @@ import { CATEGORIES } from '../../data/mockData';
 
 const DEFAULT_PLACEHOLDER_IMAGE = 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?auto=format&fit=crop&w=800&q=80';
 
+// Compress uploaded image files before base64 encoding to avoid exceeding localStorage/DB limits
+const compressImageFile = (file, maxDim = 1024, quality = 0.78) =>
+  new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(event.target.result);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => resolve(event.target.result);
+      img.src = event.target.result;
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+
 export const CreateEditListingModal = () => {
   const { 
     isCreateListingOpen, 
@@ -66,21 +101,16 @@ export const CreateEditListingModal = () => {
     setEditingListing(null);
   };
 
-  const handleFileUpload = (e) => {
+  const handleFileUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    files.forEach(file => {
-      if (!file.type.startsWith('image/')) return;
-      const reader = new FileReader();
-      reader.onload = (uploadEvent) => {
-        const base64DataUrl = uploadEvent.target.result;
-        if (base64DataUrl) {
-          setImagesList(prev => [...prev, base64DataUrl]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const imageFiles = files.filter(file => file.type.startsWith('image/'));
+    const compressed = await Promise.all(imageFiles.map(file => compressImageFile(file)));
+    const validImages = compressed.filter(Boolean);
+    if (validImages.length > 0) {
+      setImagesList(prev => [...prev, ...validImages]);
+    }
 
     e.target.value = null;
   };

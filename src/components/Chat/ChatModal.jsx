@@ -39,7 +39,7 @@ export const ChatModal = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeChat]);
 
-  if (!activeChat) return null;
+  if (!activeChat || !currentUser) return null;
 
   // Retrieve current active conversation details
   const conversation = conversations.find(c => c.id === activeChat.id) || activeChat;

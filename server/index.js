@@ -3,7 +3,6 @@ import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import nodemailer from 'nodemailer';
 import { sendRequestMatchEmail, sendRequestConfirmationEmail, verifyEmailService } from './emailService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -196,32 +195,42 @@ app.get('/api/conversations/:userId', (req, res) => {
 
 app.post('/api/conversations', (req, res) => {
   const db = readDB();
-  const { product_id, buyer_id, seller_id, initial_message } = req.body;
+  const { id, product_id, buyer_id, seller_id, initial_message, client_msg_id } = req.body;
+
+  if (!product_id || !buyer_id || !seller_id) {
+    return res.status(400).json({ error: 'product_id, buyer_id, and seller_id are required.' });
+  }
 
   let existing = db.conversations.find(
-    c => c.product_id === product_id && (c.buyer_id === buyer_id || c.seller_id === buyer_id)
+    c => (id && c.id === id) || (c.product_id === product_id && c.buyer_id === buyer_id && c.seller_id === seller_id)
   );
 
   if (existing) {
     return res.json({ success: true, conversation: existing });
   }
 
+  const nowIso = new Date().toISOString();
   const newConv = {
-    id: `conv_${Date.now()}`,
+    id: id || `conv_${Date.now()}`,
     product_id,
     buyer_id,
     seller_id,
     last_message: initial_message || 'New conversation started',
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
+    created_at: nowIso,
     messages: [
       {
-        id: `msg_${Date.now()}`,
+        id: client_msg_id || `msg_${Date.now()}`,
+        conversation_id: id || undefined,
         sender_id: buyer_id,
+        receiver_id: seller_id,
         content: initial_message || 'Hi, I am interested in this item.',
-        created_at: new Date().toISOString()
+        status: 'sent',
+        created_at: nowIso
       }
     ]
   };
+  newConv.messages[0].conversation_id = newConv.id;
 
   db.conversations.unshift(newConv);
   writeDB(db);

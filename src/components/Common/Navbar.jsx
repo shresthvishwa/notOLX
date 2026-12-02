@@ -233,7 +233,7 @@ export const Navbar = () => {
                   fontWeight: 800,
                   fontSize: '0.85rem',
                   display: 'flex',
-                  justify: 'space-between',
+                  justifyContent: 'space-between',
                   alignItems: 'center',
                   backgroundColor: 'var(--bg-input)'
                 }}>
@@ -248,7 +248,9 @@ export const Navbar = () => {
                     </div>
                   ) : (
                     activeUserConversations.map(conv => {
-                      const otherId = conv.buyer_id === currentUser.id ? conv.seller_id : conv.buyer_id;
+                      const otherId = currentUser
+                        ? (conv.buyer_id === currentUser.id ? conv.seller_id : conv.buyer_id)
+                        : conv.seller_id;
                       const otherUser = allStudents.find(s => s.id === otherId) || { full_name: 'Thapar Trader', avatar_url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=trader' };
 
                       return (

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { LandingPage } from './components/Landing/LandingPage';
 import { Navbar } from './components/Common/Navbar';
@@ -19,7 +19,6 @@ import {
   PlusCircle, 
   ShieldCheck, 
   SearchX, 
-  GraduationCap, 
   MessageSquare, 
   Star,
   ArrowLeft,
@@ -261,11 +260,9 @@ const MarketplaceView = ({ onBackToLanding }) => {
       <MySellingItemsModal />
       <ChatModal />
       <ReviewModal />
-      <AuthModal />
       <ProfileModal />
       <CreateItemRequestModal />
       <CampusRequestsModal />
-      <ToastContainer />
 
       {/* Footer */}
       <footer style={{
@@ -290,15 +287,17 @@ const MarketplaceView = ({ onBackToLanding }) => {
 };
 
 const MainRouter = () => {
-  const { currentUser, viewMode, setViewMode } = useApp();
+  const { viewMode, setViewMode } = useApp();
 
   return (
     <>
-      {viewMode === 'landing' || !currentUser ? (
+      {viewMode === 'landing' ? (
         <LandingPage onExploreMarketplace={() => setViewMode('marketplace')} />
       ) : (
         <MarketplaceView onBackToLanding={() => setViewMode('landing')} />
       )}
+      <AuthModal />
+      <ToastContainer />
     </>
   );
 };

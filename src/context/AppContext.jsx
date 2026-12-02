@@ -31,6 +31,14 @@ const toUuid = (idStr) => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
 
+const safeSetStorage = (key, value) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    console.warn(`LocalStorage write failed for "${key}":`, err);
+  }
+};
+
 export const AppProvider = ({ children }) => {
   // Current Authenticated / Active Student User
   const [currentUser, setCurrentUser] = useState(() => {
@@ -124,7 +132,7 @@ export const AppProvider = ({ children }) => {
       try {
         const convs = JSON.parse(savedConvs);
         return convs.find(c => c.id === savedId) || null;
-      } catch (e) {
+      } catch {
         return null;
       }
     }
@@ -152,26 +160,26 @@ export const AppProvider = ({ children }) => {
 
   const setViewMode = (mode) => {
     setViewModeState(mode);
-    localStorage.setItem('notolx_view_mode', mode);
+    safeSetStorage('notolx_view_mode', mode);
   };
 
   // Sync state to LocalStorage for persistence across reloads
   useEffect(() => {
-    localStorage.setItem('notolx_current_user', JSON.stringify(currentUser));
+    safeSetStorage('notolx_current_user', JSON.stringify(currentUser));
   }, [currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('notolx_listings', JSON.stringify(listings));
+    safeSetStorage('notolx_listings', JSON.stringify(listings));
   }, [listings]);
 
   useEffect(() => {
-    localStorage.setItem('notolx_item_requests', JSON.stringify(itemRequests));
+    safeSetStorage('notolx_item_requests', JSON.stringify(itemRequests));
   }, [itemRequests]);
 
   useEffect(() => {
-    localStorage.setItem('notolx_conversations', JSON.stringify(conversations));
+    safeSetStorage('notolx_conversations', JSON.stringify(conversations));
     if (activeChat) {
-      localStorage.setItem('notolx_active_chat_id', activeChat.id);
+      safeSetStorage('notolx_active_chat_id', activeChat.id);
       const updatedActive = conversations.find(c => c.id === activeChat.id);
       if (updatedActive && updatedActive.messages.length !== activeChat.messages.length) {
         setActiveChat(updatedActive);
@@ -189,6 +197,14 @@ export const AppProvider = ({ children }) => {
       return '';
     }
     return 'http://localhost:5000';
+  };
+
+  const hasExpressBackend = () => {
+    if (import.meta.env.VITE_API_URL) return true;
+    if (typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      return true;
+    }
+    return false;
   };
 
   // Live Real-Time Message Polling Engine (Polls for live incoming messages when active chat modal is open)
@@ -221,7 +237,7 @@ export const AppProvider = ({ children }) => {
         } catch (err) {
           console.warn('Supabase cross-device chat sync error:', err);
         }
-      } else {
+      } else if (hasExpressBackend()) {
         // 2. Fetch from Express backend server if available
         try {
           const apiUrl = `${getApiBaseUrl()}/api/conversations`;
@@ -245,7 +261,7 @@ export const AppProvider = ({ children }) => {
               });
             }
           }
-        } catch (err) {
+        } catch {
           // Fallback to storage sync
         }
       }
@@ -256,7 +272,7 @@ export const AppProvider = ({ children }) => {
   }, [activeChat]);
 
   useEffect(() => {
-    localStorage.setItem('notolx_reviews', JSON.stringify(reviews));
+    safeSetStorage('notolx_reviews', JSON.stringify(reviews));
   }, [reviews]);
 
   // Real-Time Cross-Tab Live Messaging & Listing Listener (Syncs buyer/seller chat & items instantly across browser tabs/windows)
@@ -284,33 +300,30 @@ export const AppProvider = ({ children }) => {
     return () => window.removeEventListener('storage', handleStorageSync);
   }, []);
 
+  const lastAuthUserIdRef = React.useRef(null);
+
   // Supabase Auth Listener for Google OAuth (@thapar.edu domain policy enforcement & automatic redirection)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
-
-    // Check initial active session on load
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        const userEmail = session.user.email || '';
-        if (isThaparEmail(userEmail)) {
-          handleLogin(userEmail, session.user);
-        }
-      }
-    });
 
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
       if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') && session?.user) {
         const userEmail = session.user.email || '';
         if (!isThaparEmail(userEmail)) {
+          lastAuthUserIdRef.current = null;
           await supabase.auth.signOut();
           addToast('Access Denied: Only @thapar.edu email accounts are permitted on notoLX.', 'error');
           setIsAuthOpen(true);
           setViewMode('landing');
-        } else {
+        } else if (lastAuthUserIdRef.current !== session.user.id) {
+          lastAuthUserIdRef.current = session.user.id;
           handleLogin(userEmail, session.user);
-          setViewMode('marketplace');
+          if (event === 'SIGNED_IN') {
+            setViewMode('marketplace');
+          }
         }
       } else if (event === 'SIGNED_OUT') {
+        lastAuthUserIdRef.current = null;
         setCurrentUser(null);
         localStorage.removeItem('notolx_current_user');
       }
@@ -389,21 +402,23 @@ export const AppProvider = ({ children }) => {
         console.warn('Supabase cross-device fetch warning:', err);
       }
 
-      // Also sync item requests from Express backend if active
-      try {
-        const reqRes = await fetch(`${getApiBaseUrl()}/api/item-requests`);
-        if (reqRes.ok) {
-          const reqJson = await reqRes.json();
-          if (reqJson && reqJson.requests) {
-            setItemRequests(prev => {
-              const remoteIds = new Set(reqJson.requests.map(r => r.id));
-              const localOnly = prev.filter(r => !remoteIds.has(r.id));
-              return [...reqJson.requests, ...localOnly];
-            });
+      // Also sync item requests from Express backend if running locally or VITE_API_URL is configured
+      if (hasExpressBackend()) {
+        try {
+          const reqRes = await fetch(`${getApiBaseUrl()}/api/item-requests`);
+          if (reqRes.ok) {
+            const reqJson = await reqRes.json();
+            if (reqJson && reqJson.requests) {
+              setItemRequests(prev => {
+                const remoteIds = new Set(reqJson.requests.map(r => r.id));
+                const localOnly = prev.filter(r => !remoteIds.has(r.id));
+                return [...reqJson.requests, ...localOnly];
+              });
+            }
           }
+        } catch {
+          // quiet fallback
         }
-      } catch (apiErr) {
-        // quiet fallback
       }
     };
 
@@ -460,7 +475,7 @@ export const AppProvider = ({ children }) => {
     }
     setCurrentUser(null);
     localStorage.removeItem('notolx_current_user');
-    localStorage.setItem('notolx_view_mode', 'landing');
+    safeSetStorage('notolx_view_mode', 'landing');
     addToast('Signed out of Thapar Marketplace.', 'info');
   };
 
@@ -528,7 +543,7 @@ export const AppProvider = ({ children }) => {
 
     setCurrentUser(studentProfile);
     setIsAuthOpen(false);
-    localStorage.setItem('notolx_view_mode', 'marketplace');
+    safeSetStorage('notolx_view_mode', 'marketplace');
     addToast(`Welcome, ${studentProfile.full_name}! Verified @thapar.edu Student`, 'success');
 
     // Upsert into Supabase public.profiles table to satisfy foreign key & RLS policies
@@ -555,6 +570,7 @@ export const AppProvider = ({ children }) => {
   useEffect(() => {
     const fetchLiveListings = async () => {
       if (isSupabaseConfigured && supabase) return;
+      if (!hasExpressBackend()) return;
 
       try {
         const apiUrl = `${getApiBaseUrl()}/api/listings`;
@@ -576,7 +592,7 @@ export const AppProvider = ({ children }) => {
             });
           }
         }
-      } catch (err) {
+      } catch {
         // Fallback to local storage
       }
     };
@@ -590,6 +606,7 @@ export const AppProvider = ({ children }) => {
   const addListing = async (listingData) => {
     if (!currentUser || !currentUser.id) {
       addToast('Authentication required. Please sign in with your @thapar.edu email to list items.', 'error');
+      setIsCreateListingOpen(false);
       setIsAuthOpen(true);
       return false;
     }
@@ -639,15 +656,17 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    // Always sync to Express backend server for cross-device/user access
-    try {
-      await fetch(`${getApiBaseUrl()}/api/listings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newListing)
-      });
-    } catch (err) {
-      console.warn('Express listing post error:', err);
+    // Sync to Express backend server when available for cross-device/user access
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newListing)
+        });
+      } catch (err) {
+        console.warn('Express listing post error:', err);
+      }
     }
 
     // Check active campus requests and send email notifications if item matches
@@ -767,15 +786,17 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    // Sync to Express backend server
-    try {
-      await fetch(`${getApiBaseUrl()}/api/item-requests`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newRequest)
-      });
-    } catch (err) {
-      console.warn('Express item-request post error:', err);
+    // Sync to Express backend server when available
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/item-requests`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newRequest)
+        });
+      } catch (err) {
+        console.warn('Express item-request post error:', err);
+      }
     }
 
     // Dispatch Request Confirmation Email to Student's real inbox
@@ -854,12 +875,14 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    try {
-      await fetch(`${getApiBaseUrl()}/api/item-requests/${id}`, {
-        method: 'DELETE'
-      });
-    } catch (err) {
-      console.warn('Express request delete error:', err);
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/item-requests/${id}`, {
+          method: 'DELETE'
+        });
+      } catch (err) {
+        console.warn('Express request delete error:', err);
+      }
     }
   };
 
@@ -875,14 +898,16 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    try {
-      await fetch(`${getApiBaseUrl()}/api/item-requests/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'fulfilled' })
-      });
-    } catch (err) {
-      console.warn('Express request update error:', err);
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/item-requests/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'fulfilled' })
+        });
+      } catch (err) {
+        console.warn('Express request update error:', err);
+      }
     }
   };
 
@@ -902,14 +927,16 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    try {
-      await fetch(`${getApiBaseUrl()}/api/listings/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedFields)
-      });
-    } catch (err) {
-      console.warn('Express listing PUT error:', err);
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/listings/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedFields)
+        });
+      } catch (err) {
+        console.warn('Express listing PUT error:', err);
+      }
     }
   };
 
@@ -928,19 +955,21 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    try {
-      await fetch(`${getApiBaseUrl()}/api/listings/${id}`, {
-        method: 'DELETE'
-      });
-    } catch (err) {
-      console.warn('Express listing DELETE error:', err);
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/listings/${id}`, {
+          method: 'DELETE'
+        });
+      } catch (err) {
+        console.warn('Express listing DELETE error:', err);
+      }
     }
   };
 
   const markListingStatus = async (id, status) => {
     setListings(prev => {
       const updated = prev.map(item => item.id === id ? { ...item, status } : item);
-      localStorage.setItem('notolx_listings', JSON.stringify(updated));
+      safeSetStorage('notolx_listings', JSON.stringify(updated));
       return updated;
     });
 
@@ -972,14 +1001,16 @@ export const AppProvider = ({ children }) => {
     }
 
     // Persist to Express backend so live 3-second polling retains updated status
-    try {
-      await fetch(`${getApiBaseUrl()}/api/listings/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status })
-      });
-    } catch (err) {
-      console.warn('Express listing status PUT error:', err);
+    if (hasExpressBackend()) {
+      try {
+        await fetch(`${getApiBaseUrl()}/api/listings/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status })
+        });
+      } catch (err) {
+        console.warn('Express listing status PUT error:', err);
+      }
     }
   };
 
@@ -987,6 +1018,12 @@ export const AppProvider = ({ children }) => {
   const lastSendTimeRef = React.useRef(0);
 
   const startOrOpenChat = (product) => {
+    if (!currentUser || !currentUser.id) {
+      addToast('Please sign in with your @thapar.edu email to message sellers.', 'error');
+      setIsAuthOpen(true);
+      return;
+    }
+
     const existingConv = conversations.find(c => {
       if (c.product_id !== product.id) return false;
       const isBuyer = c.buyer_id === currentUser.id;
@@ -1047,11 +1084,29 @@ export const AppProvider = ({ children }) => {
             if (msgErr) console.error('Supabase initial message insert notice:', msgErr.message);
           });
         });
+      } else if (hasExpressBackend()) {
+        fetch(`${getApiBaseUrl()}/api/conversations`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: convId,
+            client_msg_id: clientMsgId,
+            product_id: product.id,
+            buyer_id: currentUser.id,
+            seller_id: product.seller_id,
+            initial_message: initialContent
+          })
+        }).catch(err => console.warn('Express conversation POST error:', err));
       }
     }
   };
 
   const sendMessage = async (conversationId, content, offerPrice = null, meetupSpot = null) => {
+    if (!currentUser || !currentUser.id) {
+      addToast('Please sign in with your @thapar.edu email to send messages.', 'error');
+      setIsAuthOpen(true);
+      return;
+    }
     // 1. Rate Limiting Protection (500ms throttle against rapid spam / double clicks)
     const now = Date.now();
     if (now - lastSendTimeRef.current < 400) {
@@ -1149,7 +1204,7 @@ export const AppProvider = ({ children }) => {
         console.warn('Supabase real-time send exception:', err);
         updateMsgStatus(clientMsgId, 'sent');
       }
-    } else {
+    } else if (hasExpressBackend()) {
       try {
         await fetch(`${getApiBaseUrl()}/api/messages`, {
           method: 'POST',
@@ -1169,6 +1224,8 @@ export const AppProvider = ({ children }) => {
         console.warn('Express server unreachable, using local store:', err);
         updateMsgStatus(clientMsgId, 'sent');
       }
+    } else {
+      updateMsgStatus(clientMsgId, 'sent');
     }
   };
 
