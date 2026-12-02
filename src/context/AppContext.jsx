@@ -170,7 +170,23 @@ export const AppProvider = ({ children }) => {
   }, [currentUser]);
 
   useEffect(() => {
-    safeSetStorage('notolx_listings', JSON.stringify(listings));
+    if (!isSupabaseConfigured) {
+      safeSetStorage('notolx_listings', JSON.stringify(listings));
+      return;
+    }
+
+    // Hosted listings can contain large inline photos. Cache complete rows
+    // within a small budget so cached listings can still be opened or edited.
+    const cachedRows = [];
+    let remainingChars = 1_000_000;
+    const newestFirst = [...listings].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    for (const listing of newestFirst.slice(0, 25)) {
+      const row = JSON.stringify(listing);
+      if (row.length + 1 > remainingChars) continue;
+      cachedRows.push(row);
+      remainingChars -= row.length + 1;
+    }
+    safeSetStorage('notolx_listings', `[${cachedRows.join(',')}]`);
   }, [listings]);
 
   useEffect(() => {
@@ -292,7 +308,7 @@ export const AppProvider = ({ children }) => {
           console.error('Realtime chat sync parse error:', err);
         }
       }
-      if (e.key === 'notolx_listings' && e.newValue) {
+      if (!isSupabaseConfigured && e.key === 'notolx_listings' && e.newValue) {
         try {
           const updatedListings = JSON.parse(e.newValue);
           setListings(updatedListings);
@@ -1048,7 +1064,7 @@ export const AppProvider = ({ children }) => {
   const markListingStatus = async (id, status) => {
     setListings(prev => {
       const updated = prev.map(item => item.id === id ? { ...item, status } : item);
-      safeSetStorage('notolx_listings', JSON.stringify(updated));
+      if (!isSupabaseConfigured) safeSetStorage('notolx_listings', JSON.stringify(updated));
       return updated;
     });
 
