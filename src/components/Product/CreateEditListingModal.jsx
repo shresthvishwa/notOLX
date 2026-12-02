@@ -65,6 +65,7 @@ export const CreateEditListingModal = () => {
   });
 
   const [imagesList, setImagesList] = useState([]);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (editingListing) {
@@ -97,6 +98,7 @@ export const CreateEditListingModal = () => {
   if (!isOpen) return null;
 
   const handleClose = () => {
+    if (isSaving) return;
     setIsCreateListingOpen(false);
     setEditingListing(null);
   };
@@ -119,22 +121,34 @@ export const CreateEditListingModal = () => {
     setImagesList(prev => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!formData.title || !formData.price) {
       alert('Please provide item name and price');
       return;
     }
 
     const payload = {
-      ...formData,
+      title: formData.title,
+      description: formData.description,
+      price: formData.price,
+      original_price: formData.original_price || null,
+      category: formData.category,
+      condition: formData.condition,
+      campus_location: formData.campus_location,
       images: imagesList.length > 0 ? imagesList : [DEFAULT_PLACEHOLDER_IMAGE]
     };
 
-    if (editingListing) {
-      updateListing(editingListing.id, payload);
-    } else {
-      addListing(payload);
+    setIsSaving(true);
+    try {
+      if (editingListing) {
+        await updateListing(editingListing.id, payload);
+      } else {
+        await addListing(payload);
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -332,7 +346,7 @@ export const CreateEditListingModal = () => {
             <button type="button" className="btn btn-secondary" onClick={handleClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" className="btn btn-primary" disabled={isSaving}>
               <Check size={16} />
               <span>{editingListing ? 'Update Listing' : 'Publish Listing'}</span>
             </button>

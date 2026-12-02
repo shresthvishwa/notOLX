@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { MOCK_COLLEGES } from '../data/mockData';
 import { supabase, isSupabaseConfigured, isThaparEmail } from '../lib/supabase';
+import { storeListingPhotos } from '../lib/listingPhotos';
 import confetti from 'canvas-confetti';
 import { filterAndSortSmartListings, calculateListingRelevanceScore } from '../utils/smartSearch';
 
@@ -714,7 +715,19 @@ export const AppProvider = ({ children }) => {
       created_at: new Date().toISOString()
     };
 
-    setListings(prev => [newListing, ...prev]);
+    if (isSupabaseConfigured && supabase) {
+      try {
+        newListing.images = await storeListingPhotos(supabase.storage, sellerId, newListing.images);
+        const { error } = await supabase.from('listings').insert([newListing]);
+        if (error) throw error;
+      } catch (error) {
+        console.error('Supabase listing save failed:', error);
+        addToast('Could not save the listing or its photos. Please try again.', 'error');
+        return false;
+      }
+    }
+
+    setListings(prev => [newListing, ...prev.filter(item => item.id !== newListing.id)]);
     setIsCreateListingOpen(false);
     setSelectedCategory('all');
     setSelectedCondition('all');
@@ -722,21 +735,6 @@ export const AppProvider = ({ children }) => {
     setPriceRange({ min: 0, max: 50000 });
     setViewMode('marketplace');
     addToast('Item listed on campus marketplace!', 'success');
-
-    // Sync to Supabase cloud if active
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { error } = await supabase.from('listings').insert([newListing]);
-        if (error) {
-          console.error('Supabase listing insert error:', error.message);
-          addToast(`Cloud sync error: ${error.message}`, 'error');
-        } else {
-          addToast('Item listed live on campus marketplace!', 'success');
-        }
-      } catch (err) {
-        console.error('Supabase listing insert exception:', err);
-      }
-    }
 
     // Sync to Express backend server when available for cross-device/user access
     if (hasExpressBackend()) {
@@ -1007,20 +1005,29 @@ export const AppProvider = ({ children }) => {
   };
 
   const updateListing = async (id, updatedFields) => {
+    if (isSupabaseConfigured && supabase) {
+      try {
+        if (updatedFields.images) {
+          updatedFields = {
+            ...updatedFields,
+            images: await storeListingPhotos(supabase.storage, currentUser.id, updatedFields.images)
+          };
+        }
+        const { error } = await supabase.from('listings').update(updatedFields).eq('id', toUuid(id));
+        if (error) throw error;
+      } catch (error) {
+        console.error('Supabase listing update failed:', error);
+        addToast('Could not update the listing or its photos. Please try again.', 'error');
+        return false;
+      }
+    }
+
     setListings(prev => prev.map(item => item.id === id ? { ...item, ...updatedFields } : item));
     setEditingListing(null);
     if (activeProductDetail && activeProductDetail.id === id) {
       setActiveProductDetail(prev => ({ ...prev, ...updatedFields }));
     }
     addToast('Listing updated successfully', 'info');
-
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.from('listings').update(updatedFields).eq('id', toUuid(id));
-      } catch (err) {
-        console.warn('Supabase update error:', err);
-      }
-    }
 
     if (hasExpressBackend()) {
       try {
