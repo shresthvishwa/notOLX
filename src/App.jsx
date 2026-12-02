@@ -28,6 +28,7 @@ import {
 const MarketplaceView = ({ onBackToLanding }) => {
   const { 
     listings, 
+    listingsLoadState,
     setIsCreateListingOpen, 
     searchQuery, 
     setSelectedCategory, 
@@ -104,7 +105,11 @@ const MarketplaceView = ({ onBackToLanding }) => {
         <FilterBar />
 
         {/* Product Cards Grid */}
-        {listings.length === 0 ? (
+        {listings.length === 0 && listingsLoadState !== 'ready' ? (
+          <p role="status" style={{ textAlign: 'center', padding: '3rem 1rem' }}>
+            {listingsLoadState === 'loading' ? 'Loading campus listings…' : 'Could not load campus listings. Refresh to retry.'}
+          </p>
+        ) : listings.length === 0 ? (
           <div style={{
             textAlign: 'center',
             padding: '4rem 1rem',

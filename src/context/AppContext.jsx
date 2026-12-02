@@ -52,6 +52,7 @@ export const AppProvider = ({ children }) => {
   });
 
   // Listings State
+  const [listingsLoadState, setListingsLoadState] = useState(isSupabaseConfigured ? 'loading' : 'ready');
   const [listings, setListings] = useState(() => {
     const saved = localStorage.getItem('notolx_listings');
     if (!saved) return [];
@@ -339,6 +340,8 @@ export const AppProvider = ({ children }) => {
     };
   }, []);
 
+  const currentUserId = currentUser?.id;
+
   // Live Supabase Integration & Cross-Device Realtime Subscriptions (Active when .env contains credentials)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -346,6 +349,8 @@ export const AppProvider = ({ children }) => {
     let disposed = false;
     let syncInProgress = false;
     let syncPending = false;
+    let firstListingsRead = true;
+    const controller = new AbortController();
 
     const readData = (table, { data, error }) => {
       if (error && !disposed) {
@@ -362,21 +367,36 @@ export const AppProvider = ({ children }) => {
         const listingsPageSize = 25;
         const listingsLimit = 1000;
         const dbListings = [];
-        for (let offset = 0; offset < listingsLimit; offset += listingsPageSize) {
+        for (let offset = 0; offset < listingsLimit;) {
+          const pageSize = Math.min(firstListingsRead && offset === 0 ? 6 : listingsPageSize, listingsLimit - offset);
           const page = readData('listings', await supabase
             .from('listings')
             .select('*')
             .order('created_at', { ascending: false })
             .order('id', { ascending: false })
-            .range(offset, offset + listingsPageSize - 1));
-          if (!page) break;
-
-          dbListings.push(...page);
-          if (page.length < listingsPageSize || dbListings.length === listingsLimit) {
-            setListings(dbListings);
+            .range(offset, offset + pageSize - 1)
+            .abortSignal(controller.signal));
+          if (!page) {
+            if (!disposed) setListingsLoadState('error');
             break;
           }
+
+          dbListings.push(...page);
+          if (page.length < pageSize || dbListings.length === listingsLimit) {
+            setListings(dbListings);
+            setListingsLoadState('ready');
+            firstListingsRead = false;
+            break;
+          }
+
+          if (firstListingsRead && offset === 0) {
+            const newestIds = new Set(page.map(listing => listing.id));
+            setListings(previous => [...page, ...previous.filter(listing => !newestIds.has(listing.id))]);
+          }
+          offset += pageSize;
         }
+
+        if (disposed) return;
 
         // 2. Fetch Profiles for seller info
         const dbProfiles = readData('profiles', await supabase.from('profiles').select('*'));
@@ -400,11 +420,11 @@ export const AppProvider = ({ children }) => {
         }
 
         // 4. Fetch Conversations & Messages for logged in user
-        if (currentUser?.id) {
+        if (currentUserId) {
           const dbConvs = readData('conversations', await supabase
             .from('conversations')
             .select('*')
-            .or(`buyer_id.eq.${currentUser.id},seller_id.eq.${currentUser.id}`)
+            .or(`buyer_id.eq.${currentUserId},seller_id.eq.${currentUserId}`)
             .order('updated_at', { ascending: false }));
 
           if (dbConvs && dbConvs.length > 0) {
@@ -480,10 +500,11 @@ export const AppProvider = ({ children }) => {
 
     return () => {
       disposed = true;
+      controller.abort();
       clearInterval(syncInterval);
       supabase.removeChannel(channel);
     };
-  }, [currentUser]);
+  }, [currentUserId]);
 
 
   // Authentication Handlers
@@ -1388,6 +1409,7 @@ export const AppProvider = ({ children }) => {
 
         // Data & Filters
         listings: filteredListings,
+        listingsLoadState,
         rawListings: listings,
         searchQuery,
         setSearchQuery,
