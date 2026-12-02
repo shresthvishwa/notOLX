@@ -671,7 +671,15 @@ export const AppProvider = ({ children }) => {
 
     // Check active campus requests and send email notifications if item matches
     try {
-      const activeRequests = itemRequests.filter(req => req.status === 'active');
+      let activeRequests = itemRequests.filter(req => req.status === 'active');
+      if (isSupabaseConfigured && supabase) {
+        const { data, error } = await supabase
+          .from('item_requests')
+          .select('requester_email, requester_name, item_name, category')
+          .eq('status', 'active');
+        if (error) throw error;
+        activeRequests = data;
+      }
       const newTitle = (newListing.title || '').toLowerCase();
       const newDesc = (newListing.description || '').toLowerCase();
 
@@ -729,15 +737,15 @@ export const AppProvider = ({ children }) => {
                 addToast(`📧 Match found! Notification generated for ${matchedReq.requester_name} (Logged preview URL)`, 'info');
                 console.log(`🔗 [Campus Request Match Preview]: ${resData.previewUrl}`);
               } else {
-                addToast(`📢 Matched student request for "${matchedReq.item_name}"! Notification email sent to ${matchedReq.requester_email}`, 'success');
+                addToast(`Matched campus request for "${matchedReq.item_name}", but the email could not be sent.`, 'error');
               }
             } else {
               console.warn('Notification endpoint response status:', apiRes.status);
-              addToast(`📢 Matched campus request for "${matchedReq.item_name}" (${matchedReq.requester_email})!`, 'info');
+              addToast(`Matched campus request for "${matchedReq.item_name}", but the email could not be sent.`, 'error');
             }
           } catch (notifyErr) {
             console.warn('Notification email dispatch error:', notifyErr);
-            addToast(`📢 Matched student request for "${matchedReq.item_name}" (${matchedReq.requester_email})!`, 'info');
+            addToast(`Matched campus request for "${matchedReq.item_name}", but the email could not be sent.`, 'error');
           }
         }
       }
@@ -812,7 +820,9 @@ export const AppProvider = ({ children }) => {
           campus_location: newRequest.campus_location
         })
       });
-      if (confirmRes.ok) {
+      if (!confirmRes.ok) {
+        addToast('Your request was posted, but the confirmation email could not be sent.', 'error');
+      } else {
         const confirmData = await confirmRes.json();
         if (confirmData.sentReal) {
           addToast(`📧 Confirmation email delivered to ${newRequest.requester_email}!`, 'success');
@@ -820,6 +830,7 @@ export const AppProvider = ({ children }) => {
       }
     } catch (emailErr) {
       console.warn('Request confirmation email error:', emailErr);
+      addToast('Your request was posted, but the confirmation email could not be sent.', 'error');
     }
 
     // Scan existing marketplace listings for immediate matches
@@ -852,8 +863,10 @@ export const AppProvider = ({ children }) => {
             }
           })
         });
-        if (matchRes.ok) {
+        if (matchRes.ok && (await matchRes.json()).sentReal) {
           addToast(`🎉 Instant match found on campus for "${existingMatch.title}"! Alert email sent.`, 'success');
+        } else {
+          addToast(`Found "${existingMatch.title}" on campus.`, 'info');
         }
       }
     } catch (matchErr) {

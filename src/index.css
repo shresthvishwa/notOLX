@@ -91,7 +91,7 @@ body {
   display: flex;
   flex-direction: column;
   background-color: #F2E8DC;
-  background-image: url('/marketplace-bg.jpg');
+  background-image: linear-gradient(#F2E8DCC0, #F2E8DCC0), url('/marketplace-bg.jpg');
   background-size: cover;
   background-position: center top;
   background-attachment: fixed;
