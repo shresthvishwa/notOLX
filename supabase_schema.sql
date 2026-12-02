@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS public.listings (
 
 ALTER TABLE public.listings ENABLE ROW LEVEL SECURITY;
 
+CREATE INDEX IF NOT EXISTS listings_created_at_id_idx
+  ON public.listings (created_at DESC, id DESC);
+
 DROP POLICY IF EXISTS "Listings are viewable by anyone" ON public.listings;
 CREATE POLICY "Listings are viewable by anyone"
   ON public.listings FOR SELECT USING (true);

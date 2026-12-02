@@ -215,11 +215,16 @@ export const AppProvider = ({ children }) => {
       // 1. Fetch from Supabase if active
       if (isSupabaseConfigured && supabase) {
         try {
-          const { data: dbMsgs } = await supabase
+          const { data: dbMsgs, error } = await supabase
             .from('messages')
             .select('*')
             .eq('conversation_id', activeChat.id)
             .order('created_at', { ascending: true });
+
+          if (error) {
+            console.warn('Supabase active chat fetch failed:', error.code);
+            return;
+          }
 
           if (dbMsgs && dbMsgs.length > 0) {
             setConversations(prev => prev.map(c => {
@@ -267,7 +272,7 @@ export const AppProvider = ({ children }) => {
       }
     };
 
-    const interval = setInterval(syncLiveMessages, 1000);
+    const interval = setInterval(syncLiveMessages, isSupabaseConfigured ? 30000 : 1000);
     return () => clearInterval(interval);
   }, [activeChat]);
 
@@ -338,34 +343,57 @@ export const AppProvider = ({ children }) => {
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
+    let disposed = false;
+    let syncInProgress = false;
+    let syncPending = false;
+
+    const readData = (table, { data, error }) => {
+      if (error && !disposed) {
+        console.warn('Supabase refresh failed:', table, error.code);
+      }
+      return disposed ? null : data;
+    };
+
     const fetchSupabaseData = async () => {
       try {
         // 1. Fetch Listings
-        const { data: dbListings } = await supabase
-          .from('listings')
-          .select('*')
-          .order('created_at', { ascending: false });
+        // Listing rows can contain inline photos. Bound each response while
+        // retaining the catalogue size supported by the previous API read.
+        const listingsPageSize = 25;
+        const listingsLimit = 1000;
+        const dbListings = [];
+        for (let offset = 0; offset < listingsLimit; offset += listingsPageSize) {
+          const page = readData('listings', await supabase
+            .from('listings')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(offset, offset + listingsPageSize - 1));
+          if (!page) break;
 
-        if (dbListings) {
-          setListings(dbListings);
+          dbListings.push(...page);
+          if (page.length < listingsPageSize || dbListings.length === listingsLimit) {
+            setListings(dbListings);
+            break;
+          }
         }
 
         // 2. Fetch Profiles for seller info
-        const { data: dbProfiles } = await supabase.from('profiles').select('*');
+        const dbProfiles = readData('profiles', await supabase.from('profiles').select('*'));
         if (dbProfiles && dbProfiles.length > 0) {
           setAllStudents(dbProfiles);
         }
 
-        const { data: dbReviews } = await supabase.from('reviews').select('*');
+        const dbReviews = readData('reviews', await supabase.from('reviews').select('*'));
         if (dbReviews && dbReviews.length > 0) {
           setReviews(dbReviews);
         }
 
         // 3. Fetch Active Item Requests (Wanted Items)
-        const { data: dbRequests } = await supabase
+        const dbRequests = readData('item_requests', await supabase
           .from('item_requests')
           .select('*')
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false }));
 
         if (dbRequests) {
           setItemRequests(dbRequests.filter(r => r.status !== 'cancelled'));
@@ -373,29 +401,27 @@ export const AppProvider = ({ children }) => {
 
         // 4. Fetch Conversations & Messages for logged in user
         if (currentUser?.id) {
-          const { data: dbConvs } = await supabase
+          const dbConvs = readData('conversations', await supabase
             .from('conversations')
             .select('*')
             .or(`buyer_id.eq.${currentUser.id},seller_id.eq.${currentUser.id}`)
-            .order('updated_at', { ascending: false });
+            .order('updated_at', { ascending: false }));
 
           if (dbConvs && dbConvs.length > 0) {
             const convIds = dbConvs.map(c => c.id);
-            const { data: dbMsgs } = await supabase
+            const dbMsgs = readData('messages', await supabase
               .from('messages')
               .select('*')
               .in('conversation_id', convIds)
-              .order('created_at', { ascending: true });
+              .order('created_at', { ascending: true }));
 
-            const structuredConvs = dbConvs.map(conv => {
-              const convMsgs = (dbMsgs || []).filter(m => m.conversation_id === conv.id);
-              return {
-                ...conv,
-                messages: convMsgs
-              };
-            });
-
-            setConversations(structuredConvs);
+            if (dbMsgs) {
+              const structuredConvs = dbConvs.map(conv => {
+                const convMsgs = dbMsgs.filter(m => m.conversation_id === conv.id);
+                return { ...conv, messages: convMsgs };
+              });
+              setConversations(structuredConvs);
+            }
           }
         }
       } catch (err) {
@@ -403,12 +429,12 @@ export const AppProvider = ({ children }) => {
       }
 
       // Also sync item requests from Express backend if running locally or VITE_API_URL is configured
-      if (hasExpressBackend()) {
+      if (!disposed && hasExpressBackend()) {
         try {
           const reqRes = await fetch(`${getApiBaseUrl()}/api/item-requests`);
           if (reqRes.ok) {
             const reqJson = await reqRes.json();
-            if (reqJson && reqJson.requests) {
+            if (!disposed && reqJson && reqJson.requests) {
               setItemRequests(prev => {
                 const remoteIds = new Set(reqJson.requests.map(r => r.id));
                 const localOnly = prev.filter(r => !remoteIds.has(r.id));
@@ -422,19 +448,38 @@ export const AppProvider = ({ children }) => {
       }
     };
 
-    fetchSupabaseData();
-    const syncInterval = setInterval(fetchSupabaseData, 2000);
+    const refresh = async () => {
+      if (disposed) return;
+      if (syncInProgress) {
+        syncPending = true;
+        return;
+      }
+
+      syncInProgress = true;
+      try {
+        do {
+          syncPending = false;
+          await fetchSupabaseData();
+        } while (syncPending && !disposed);
+      } finally {
+        syncInProgress = false;
+      }
+    };
+
+    refresh();
+    const syncInterval = setInterval(refresh, 30000);
 
     // Supabase Realtime subscription for cross-device live messages, listings & item requests
     const channel = supabase
       .channel('public:notolx_realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => fetchSupabaseData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, () => fetchSupabaseData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'listings' }, () => fetchSupabaseData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'item_requests' }, () => fetchSupabaseData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'listings' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'item_requests' }, refresh)
       .subscribe();
 
     return () => {
+      disposed = true;
       clearInterval(syncInterval);
       supabase.removeChannel(channel);
     };
